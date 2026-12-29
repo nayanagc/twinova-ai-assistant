@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { Plus, ChevronLeft, ChevronRight, Trash2, X } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import {
   addMonths,
   subMonths,
@@ -47,7 +47,7 @@ function CalendarPage() {
   const { data: events = [] } = useQuery({
     queryKey: ["events", user.id, format(rangeStart, "yyyy-MM-dd"), format(rangeEnd, "yyyy-MM-dd")],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("events")
         .select("*")
         .gte("start_time", rangeStart.toISOString())
@@ -60,7 +60,7 @@ function CalendarPage() {
   const { data: tasksWithDeadline = [] } = useQuery({
     queryKey: ["tasks-cal", user.id, format(rangeStart, "yyyy-MM-dd"), format(rangeEnd, "yyyy-MM-dd")],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("tasks")
         .select("id,title,deadline,priority,status,description")
         .not("deadline", "is", null)
@@ -81,7 +81,7 @@ function CalendarPage() {
       category: string;
       description?: string;
     }) => {
-      const { error } = await supabase.from("events").insert({
+      const { error } = await localDb.from("events").insert({
         user_id: user.id,
         title: input.title,
         start_time: input.start_time,
@@ -102,7 +102,7 @@ function CalendarPage() {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
-      await supabase.from("events").delete().eq("id", id);
+      await localDb.from("events").delete().eq("id", id);
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["events", user.id] }),
   });

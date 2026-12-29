@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Plus, Check, Trash2, Flag, Clock, X, Pause, Play, RotateCcw, Timer } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import { format } from "date-fns";
 import { toast } from "sonner";
 
@@ -23,7 +23,7 @@ function TasksPage() {
   const { data: tasks = [] } = useQuery({
     queryKey: ["tasks", user.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("tasks")
         .select("*")
         .order("deadline", { ascending: true, nullsFirst: false });
@@ -38,7 +38,7 @@ function TasksPage() {
       priority: Priority;
       deadline?: string;
     }) => {
-      const { error } = await supabase.from("tasks").insert({
+      const { error } = await localDb.from("tasks").insert({
         user_id: user.id,
         title: input.title,
         description: input.description || null,
@@ -57,7 +57,7 @@ function TasksPage() {
 
   const setStatus = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: Status }) => {
-      const { error } = await supabase
+      const { error } = await localDb
         .from("tasks")
         .update({
           status,
@@ -77,7 +77,7 @@ function TasksPage() {
 
   const remove = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("tasks").delete().eq("id", id);
+      const { error } = await localDb.from("tasks").delete().eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => {

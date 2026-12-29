@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Mic, Send, Square, Volume2, VolumeX, Sparkles, Loader2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 
 export const Route = createFileRoute("/_authenticated/chat/$threadId")({
   component: ThreadView,
@@ -15,8 +15,8 @@ export const Route = createFileRoute("/_authenticated/chat/$threadId")({
 
 const SUGGESTIONS = [
   "What's my schedule today?",
-  "Plan my day",
-  "Add: finish DBMS assignment by 2pm today",
+  "Help me plan my day",
+  "What should I prioritise first?",
   "How productive was I this week?",
 ];
 
@@ -35,7 +35,7 @@ function ThreadView() {
   const { data: initialMessages, isLoading } = useQuery({
     queryKey: ["messages", threadId],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("messages")
         .select("*")
         .eq("thread_id", threadId)
@@ -57,15 +57,54 @@ function ThreadView() {
       new DefaultChatTransport({
         api: "/api/chat",
         fetch: async (input, init) => {
-          const { data } = await supabase.auth.getSession();
-          const token = data.session?.access_token;
           const headers = new Headers(init?.headers);
-          if (token) headers.set("Authorization", `Bearer ${token}`);
-          return fetch(input as string, { ...init, headers });
+          headers.set("Content-Type", "application/json");
+          const requestBody = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+          const lastMessage = Array.isArray(requestBody.messages) ? requestBody.messages.at(-1) : null;
+          const lastText = Array.isArray(lastMessage?.parts)
+            ? lastMessage.parts.filter((part: { type?: string }) => part.type === "text").map((part: { text?: string }) => part.text ?? "").join(" ").trim()
+            : String(lastMessage?.content ?? "").trim();
+          const isSimpleGreeting = /^(hi|hello|hey|hiya|good morning|good afternoon|good evening|good night|how are you)[!.\s]*$/i.test(lastText);
+
+          // Greetings do not need a full IndexedDB scan of tasks, calendar and mood history.
+          const profileResult = await localDb
+            .from("profiles")
+            .select("display_name,ai_personality")
+            .eq("id", user.id)
+            .maybeSingle();
+          let taskData: unknown[] = [];
+          let eventData: unknown[] = [];
+          let moodData: unknown[] = [];
+          if (!isSimpleGreeting) {
+            const [taskResult, eventResult, moodResult] = await Promise.all([
+              localDb.from("tasks").select("title,description,priority,status,deadline,completed_at").order("deadline", { nullsFirst: false }).limit(40),
+              localDb.from("events").select("title,category,start_time,end_time,description").order("start_time").limit(25),
+              localDb.from("mood_logs").select("mood,note,logged_at").order("logged_at", { ascending: false }).limit(10),
+            ]);
+            taskData = taskResult.data ?? [];
+            eventData = eventResult.data ?? [];
+            moodData = moodResult.data ?? [];
+          }
+
+          return fetch(input as string, {
+            ...init,
+            headers,
+            body: JSON.stringify({
+              ...requestBody,
+              threadId,
+              context: {
+                profile: profileResult.data,
+                tasks: taskData,
+                events: eventData,
+                moods: moodData,
+                recentMessages: [],
+              },
+            }),
+          });
         },
         body: { threadId },
       }),
-    [threadId],
+    [threadId, user.id],
   );
 
   const { messages, sendMessage, status, setMessages, stop } = useChat({
@@ -96,10 +135,37 @@ function ThreadView() {
   // Hydrate initial messages
   useEffect(() => {
     if (initialMessages && initialMessages.length > 0 && messages.length === 0) {
+      initialMessages.forEach((message) => persistedMessageIds.current.add(message.id));
       setMessages(initialMessages);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMessages]);
+
+  // Persist completed user/assistant turns to this browser's IndexedDB.
+  const persistedMessageIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if ((status !== "ready" && status !== "error") || messages.length === 0) return;
+    const pending = messages.filter((message) => !persistedMessageIds.current.has(message.id));
+    if (pending.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const message of pending) {
+        const content = message.parts.map((part) => (part.type === "text" ? part.text : "")).join("").trim();
+        await localDb.from("messages").insert({
+          id: message.id,
+          thread_id: threadId,
+          user_id: user.id,
+          role: message.role,
+          content,
+          parts: message.parts,
+        });
+        if (!cancelled) persistedMessageIds.current.add(message.id);
+      }
+      await localDb.from("threads").update({ updated_at: new Date().toISOString() }).eq("id", threadId);
+      if (!cancelled) qc.invalidateQueries({ queryKey: ["threads", user.id] });
+    })().catch((error) => console.error("[twinova/chat] local history save failed", error));
+    return () => { cancelled = true; };
+  }, [messages, status, threadId, user.id, qc]);
 
   // Auto-scroll
   useEffect(() => {
@@ -124,14 +190,9 @@ function ThreadView() {
 
   const speak = useCallback(async (text: string) => {
     try {
-      const { data } = await supabase.auth.getSession();
-      const token = data.session?.access_token;
       const res = await fetch("/api/tts", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
       });
       if (!res.ok) return;
@@ -274,7 +335,7 @@ function WelcomePanel({ onSuggest }: { onSuggest: (t: string) => void }) {
       </div>
       <h2 className="mt-5 text-2xl font-bold">How can I help today?</h2>
       <p className="mt-2 max-w-md text-sm text-muted-foreground">
-        Ask about your schedule, add tasks, plan your day. Say it — or type it.
+        Ask about your schedule, organise priorities and reflect on your day. Say it — or type it.
       </p>
       <div className="mt-6 grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
         {SUGGESTIONS.map((s) => (
@@ -326,12 +387,10 @@ function Composer({
         }
         setTranscribing(true);
         try {
-          const { data } = await supabase.auth.getSession();
           const fd = new FormData();
           fd.append("file", blob, "recording.webm");
           const res = await fetch("/api/stt", {
             method: "POST",
-            headers: { Authorization: `Bearer ${data.session?.access_token}` },
             body: fd,
           });
           if (!res.ok) throw new Error(await res.text());

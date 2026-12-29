@@ -1,11 +1,11 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, useRouter, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import {
   User, Lock, LogOut, Bell, Sparkles, Volume2, Play, Sun, Moon, Monitor,
   Target, Timer, Clock, Download, Trash2, Info, ShieldCheck, FileText,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import { useTheme, type ThemeMode } from "@/lib/theme";
 import { usePrefs, type ResponseStyle } from "@/lib/prefs";
 import { toast } from "sonner";
@@ -75,7 +75,7 @@ function SettingsPage() {
   const { data: profile, refetch } = useQuery({
     queryKey: ["profile", user.id],
     queryFn: async () => {
-      const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+      const { data } = await localDb.from("profiles").select("*").eq("id", user.id).maybeSingle();
       return data;
     },
   });
@@ -91,7 +91,7 @@ function SettingsPage() {
 
   const saveProfile = async () => {
     setSavingProfile(true);
-    const { error } = await supabase.from("profiles").update({ display_name: currentName }).eq("id", user.id);
+    const { error } = await localDb.from("profiles").update({ display_name: currentName }).eq("id", user.id);
     setSavingProfile(false);
     if (error) return toast.error(error.message);
     toast.success("Profile updated");
@@ -101,7 +101,7 @@ function SettingsPage() {
   const changePassword = async () => {
     if (newPass.length < 8) return toast.error("Password must be at least 8 characters");
     setChangingPass(true);
-    const { error } = await supabase.auth.updateUser({ password: newPass });
+    const { error } = await localDb.auth.updateUser({ password: newPass });
     setChangingPass(false);
     if (error) return toast.error(error.message);
     setNewPass("");
@@ -111,7 +111,7 @@ function SettingsPage() {
   const signOut = async () => {
     await queryClient.cancelQueries();
     queryClient.clear();
-    await supabase.auth.signOut();
+    await localDb.auth.signOut();
     toast.success("Signed out");
     router.navigate({ to: "/auth", replace: true });
   };
@@ -125,11 +125,28 @@ function SettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: "Hi, this is Twinova. Your voice assistant is ready." }),
       });
-      if (!res.ok) throw new Error("Voice test failed");
+      if (!res.ok) {
+        const raw = await res.text().catch(() => "");
+        let message = raw;
+        try {
+          const parsed = JSON.parse(raw) as { error?: string; detail?: string };
+          message = [parsed.error, parsed.detail].filter(Boolean).join(" — ");
+        } catch { /* response may be plain text */ }
+        throw new Error(message || `Voice request failed (${res.status}).`);
+      }
+      const contentType = res.headers.get("content-type") ?? "";
+      if (!contentType.startsWith("audio/")) {
+        throw new Error(`Gnani returned an unexpected response (${contentType || "unknown content type"}).`);
+      }
       const blob = await res.blob();
-      const audio = new Audio(URL.createObjectURL(blob));
+      if (!blob.size) throw new Error("Gnani returned an empty audio file.");
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
       audio.playbackRate = prefs.voiceSpeed;
-      audio.play();
+      audio.onended = () => URL.revokeObjectURL(url);
+      audio.onerror = () => URL.revokeObjectURL(url);
+      await audio.play();
+      toast.success("Twinova voice is working.");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Voice test failed");
     } finally {
@@ -137,14 +154,48 @@ function SettingsPage() {
     }
   };
 
+  const importData = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error("Backup file is too large (maximum 15 MB).");
+      return;
+    }
+    try {
+      const bundle = JSON.parse(await file.text()) as Record<string, unknown>;
+      const collections = ["tasks", "events", "mood_logs", "threads", "messages"] as const;
+      for (const collection of collections) {
+        const value = bundle[collection];
+        if (value !== undefined && !Array.isArray(value)) throw new Error(`Invalid backup section: ${collection}`);
+      }
+      for (const collection of collections) {
+        const rows = (bundle[collection] as Record<string, unknown>[] | undefined) ?? [];
+        if (rows.length) {
+          const mapped = rows.map((row) => ({ ...row, user_id: user.id }));
+          const { error } = await localDb.from(collection).insert(mapped);
+          if (error) throw new Error(error.message);
+        }
+      }
+      if (bundle.profile && typeof bundle.profile === "object") {
+        const { id: _oldId, ...profileFields } = bundle.profile as Record<string, unknown>;
+        const { error } = await localDb.from("profiles").update(profileFields).eq("id", user.id);
+        if (error) throw new Error(error.message);
+      }
+      await queryClient.invalidateQueries();
+      await refetch();
+      toast.success("Backup restored to this browser.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not restore this backup.");
+    }
+  };
+
   const exportData = async () => {
     try {
       const [tasks, events, moods, threads, messages] = await Promise.all([
-        supabase.from("tasks").select("*"),
-        supabase.from("events").select("*"),
-        supabase.from("mood_logs").select("*"),
-        supabase.from("threads").select("*"),
-        supabase.from("messages").select("*"),
+        localDb.from("tasks").select("*"),
+        localDb.from("events").select("*"),
+        localDb.from("mood_logs").select("*"),
+        localDb.from("threads").select("*"),
+        localDb.from("messages").select("*"),
       ]);
       const bundle = {
         exported_at: new Date().toISOString(),
@@ -171,15 +222,15 @@ function SettingsPage() {
     if (deleteInput !== "DELETE") return toast.error('Type "DELETE" to confirm');
     try {
       await Promise.all([
-        supabase.from("tasks").delete().eq("user_id", user.id),
-        supabase.from("events").delete().eq("user_id", user.id),
-        supabase.from("mood_logs").delete().eq("user_id", user.id),
-        supabase.from("messages").delete().eq("user_id", user.id),
-        supabase.from("threads").delete().eq("user_id", user.id),
-        supabase.from("profiles").delete().eq("id", user.id),
+        localDb.from("tasks").delete().eq("user_id", user.id),
+        localDb.from("events").delete().eq("user_id", user.id),
+        localDb.from("mood_logs").delete().eq("user_id", user.id),
+        localDb.from("messages").delete().eq("user_id", user.id),
+        localDb.from("threads").delete().eq("user_id", user.id),
+        localDb.from("profiles").delete().eq("id", user.id),
       ]);
-      await supabase.auth.signOut();
-      toast.success("Account data deleted. Sign-in disabled.");
+      await localDb.auth.deleteUser();
+      toast.success("Local profile and data deleted from this browser.");
       router.navigate({ to: "/auth", replace: true });
     } catch {
       toast.error("Deletion failed. Contact support.");
@@ -354,6 +405,12 @@ function SettingsPage() {
             <Download className="h-4 w-4" /> Export
           </button>
         </Row>
+        <Row label="Restore backup" hint="Import a previous Twinova JSON backup into this local profile.">
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-accent px-3 py-1.5 text-sm font-medium hover:bg-accent/70">
+            <FileText className="h-4 w-4" /> Import JSON
+            <input type="file" accept="application/json,.json" className="sr-only" onChange={(event) => { void importData(event.target.files?.[0]); event.currentTarget.value = ""; }} />
+          </label>
+        </Row>
         <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4">
           <div className="flex items-start gap-3">
             <Trash2 className="mt-0.5 h-5 w-5 text-destructive" />
@@ -379,10 +436,10 @@ function SettingsPage() {
         <Row label="Twinova AI"><span className="text-xs text-muted-foreground">v1.0.0</span></Row>
         <Row label="Built with love"><span className="text-xs text-muted-foreground">Built AI for India 🇮🇳</span></Row>
         <Row label="Privacy Policy">
-          <a href="/privacy" className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"><FileText className="h-3.5 w-3.5" /> Read</a>
+          <Link to="/privacy" className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"><FileText className="h-3.5 w-3.5" /> Read</Link>
         </Row>
         <Row label="Terms & Conditions">
-          <a href="/terms" className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"><FileText className="h-3.5 w-3.5" /> Read</a>
+          <Link to="/terms" className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"><FileText className="h-3.5 w-3.5" /> Read</Link>
         </Row>
       </Section>
 

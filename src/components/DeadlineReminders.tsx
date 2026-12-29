@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, X, Clock } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import {
   formatDistanceToNowStrict,
   isToday,
@@ -26,7 +26,7 @@ export function DeadlineReminders({ userId }: { userId: string }) {
     queryFn: async () => {
       const now = new Date();
       const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-      const { data } = await supabase
+      const { data } = await localDb
         .from("tasks")
         .select("id,title,deadline,priority,status")
         .eq("user_id", userId)

@@ -12,7 +12,7 @@ import {
   Brain,
   Smile,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import { format, isToday, startOfDay, endOfDay } from "date-fns";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -33,7 +33,7 @@ function Dashboard() {
   const { data: profile } = useQuery({
     queryKey: ["profile", user.id],
     queryFn: async () => {
-      const { data } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
+      const { data } = await localDb.from("profiles").select("*").eq("id", user.id).maybeSingle();
       return data;
     },
   });
@@ -41,7 +41,7 @@ function Dashboard() {
   const { data: tasks = [] } = useQuery({
     queryKey: ["tasks", user.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("tasks")
         .select("*")
         .order("deadline", { ascending: true, nullsFirst: false });
@@ -52,7 +52,7 @@ function Dashboard() {
   const { data: events = [] } = useQuery({
     queryKey: ["events-today", user.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("events")
         .select("*")
         .gte("start_time", startOfDay(new Date()).toISOString())

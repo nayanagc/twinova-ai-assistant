@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Plus, MessageSquare, Trash2 } from "lucide-react";
 import { motion } from "framer-motion";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import { formatDistanceToNow } from "date-fns";
 
 export const Route = createFileRoute("/_authenticated/chat")({
@@ -19,7 +19,7 @@ function ChatShell() {
   const { data: threads = [], isLoading } = useQuery({
     queryKey: ["threads", user.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("threads")
         .select("*")
         .order("updated_at", { ascending: false });
@@ -29,7 +29,7 @@ function ChatShell() {
 
   const createThread = useMutation({
     mutationFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await localDb
         .from("threads")
         .insert({ user_id: user.id, title: "New chat" })
         .select("*")
@@ -45,7 +45,7 @@ function ChatShell() {
 
   const removeThread = useMutation({
     mutationFn: async (id: string) => {
-      await supabase.from("threads").delete().eq("id", id);
+      await localDb.from("threads").delete().eq("id", id);
     },
     onSuccess: (_data, id) => {
       qc.invalidateQueries({ queryKey: ["threads", user.id] });

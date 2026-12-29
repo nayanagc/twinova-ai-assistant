@@ -1,66 +1,38 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { checkApiRateLimit } from "@/lib/api-rate-limit.server";
 
-/**
- * Diagnostics for the AI chat stack. Reports which env vars the *server* can
- * actually see and whether a live model call succeeds. Never returns key values.
- * GET /api/public/ai-health
- */
+/** Public diagnostics. Reports presence only; never returns secret values. */
 export const Route = createFileRoute("/api/public/ai-health")({
   server: {
     handlers: {
-      GET: async () => {
+      GET: async ({ request }) => {
+        if (!checkApiRateLimit(request, "ai-health", 5)) return new Response("Too many health checks.", { status: 429 });
         const present = (name: string) => Boolean(process.env[name]);
-        const geminiKey = process.env["GEMINI_API_KEY"] || process.env["GOOGLE_API_KEY"];
-        const model = process.env["GEMINI_CHAT_MODEL"] || "gemini-flash-latest";
-
+        const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+        const model = process.env.GEMINI_CHAT_MODEL || "gemini-3.5-flash-lite";
         const env = {
-          GEMINI_API_KEY: present("GEMINI_API_KEY") || present("GOOGLE_API_KEY"),
-          GEMINI_CHAT_MODEL: process.env["GEMINI_CHAT_MODEL"] ?? "(default) gemini-flash-latest",
+          GEMINI_API_KEY: Boolean(geminiKey),
           OPENAI_API_KEY: present("OPENAI_API_KEY"),
-          LOVABLE_API_KEY: present("LOVABLE_API_KEY"),
+          OPENAI_STT_MODEL: process.env.OPENAI_STT_MODEL ?? "(default) gpt-4o-mini-transcribe",
           GNANI_API_KEY: present("GNANI_API_KEY"),
-          SUPABASE_URL: present("SUPABASE_URL"),
-          SUPABASE_PUBLISHABLE_KEY: present("SUPABASE_PUBLISHABLE_KEY"),
         };
-
-        let gemini: Record<string, unknown> = { attempted: false };
+        let ai: Record<string, unknown> = { attempted: false };
         if (geminiKey) {
           try {
-            const res = await fetch(
-              "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-              {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${geminiKey}`,
-                  "content-type": "application/json",
-                },
-                body: JSON.stringify({
-                  model,
-                  messages: [{ role: "user", content: "ping" }],
-                }),
-              },
-            );
-            const text = await res.text();
-            gemini = {
-              attempted: true,
-              model,
-              status: res.status,
-              ok: res.ok,
-              ...(res.ok ? {} : { body: text.slice(0, 500) }),
-            };
-          } catch (e) {
-            gemini = {
-              attempted: true,
-              model,
-              networkError: e instanceof Error ? e.message : String(e),
-            };
+            const response = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${geminiKey}`, "content-type": "application/json" },
+              body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }] }),
+            });
+            const body = await response.text();
+            ai = { attempted: true, provider: "gemini", model, status: response.status, ok: response.ok, ...(response.ok ? {} : { detail: body.slice(0, 300) }) };
+          } catch (error) {
+            ai = { attempted: true, provider: "gemini", model, networkError: error instanceof Error ? error.message : String(error) };
           }
+        } else if (process.env.OPENAI_API_KEY) {
+          ai = { attempted: false, provider: "openai", note: "OPENAI_API_KEY is configured; live check omitted." };
         }
-
-        return Response.json(
-          { at: new Date().toISOString(), env, gemini },
-          { headers: { "cache-control": "no-store" } },
-        );
+        return Response.json({ at: new Date().toISOString(), env, ai, storage: "IndexedDB (browser-local)" }, { headers: { "cache-control": "no-store" } });
       },
     },
   },

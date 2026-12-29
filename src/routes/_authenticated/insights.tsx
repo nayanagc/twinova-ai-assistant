@@ -16,7 +16,7 @@ import {
   Loader2,
   Square,
 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 import {
   startOfWeek,
   endOfWeek,
@@ -45,7 +45,7 @@ function InsightsPage() {
   const { data: tasks = [] } = useQuery({
     queryKey: ["tasks", user.id],
     queryFn: async () => {
-      const { data } = await supabase.from("tasks").select("*");
+      const { data } = await localDb.from("tasks").select("*");
       return data ?? [];
     },
   });
@@ -53,7 +53,7 @@ function InsightsPage() {
   const { data: moods = [] } = useQuery({
     queryKey: ["moods", user.id],
     queryFn: async () => {
-      const { data } = await supabase
+      const { data } = await localDb
         .from("mood_logs")
         .select("*")
         .order("logged_at", { ascending: false });
@@ -63,7 +63,7 @@ function InsightsPage() {
 
   const logMood = useMutation({
     mutationFn: async (mood: string) => {
-      const { error } = await supabase
+      const { error } = await localDb
         .from("mood_logs")
         .insert({ user_id: user.id, mood });
       if (error) throw error;

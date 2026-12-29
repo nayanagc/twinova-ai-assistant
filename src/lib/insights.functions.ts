@@ -1,12 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { generateText } from "ai";
+import { getRequest } from "@tanstack/react-start/server";
+import { checkApiRateLimit } from "@/lib/api-rate-limit.server";
 import {
   createAiProvider,
   getAiApiKey,
   DEFAULT_CHAT_MODEL,
   logAi,
 } from "./ai-provider.server";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 type InsightsPayload = {
   weekly: {
@@ -24,9 +25,16 @@ type InsightsPayload = {
 };
 
 export const generateInsightRecommendations = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) => data as InsightsPayload)
   .handler(async ({ data }) => {
+    const request = getRequest();
+    if (request && !checkApiRateLimit(request, "insights", 12)) {
+      return {
+        weekly: "Aim for a consistent morning focus block next week to lift your completion rate.",
+        procrastination: "Break your largest open task into 25-minute chunks and start with just the first one.",
+        mood: "Log your mood daily — it will reveal which conditions unlock your best work.",
+      };
+    }
     let ai: ReturnType<typeof createAiProvider> | null = null;
     try {
       ai = createAiProvider(getAiApiKey());
@@ -47,7 +55,6 @@ Return JSON exactly like:
         const { text } = await generateText({
           model: ai(DEFAULT_CHAT_MODEL),
           prompt,
-          providerOptions: { lovable: { reasoningEffort: "none" } },
         });
         const match = text.match(/\{[\s\S]*\}/);
         if (match) {

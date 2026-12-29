@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import { ArrowRight, Sparkles, Mic, Calendar, Brain, LineChart } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { localDb } from "@/integrations/local/client";
 
 export const Route = createFileRoute("/")({
   component: Landing,
@@ -13,7 +13,7 @@ function Landing() {
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    localDb.auth.getSession().then(({ data }) => {
       if (data.session) navigate({ to: "/dashboard", replace: true });
       else setChecking(false);
     });
@@ -52,7 +52,7 @@ function Landing() {
           className="glass mx-auto mb-6 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs text-muted-foreground"
         >
           <span className="h-1.5 w-1.5 rounded-full bg-green-400 animate-pulse" />
-          Powered by Lovable AI
+          Local-first productivity workspace
         </motion.div>
         <motion.h1
           initial={{ opacity: 0, y: 30 }}
@@ -70,8 +70,7 @@ function Landing() {
           transition={{ delay: 0.35, duration: 0.6 }}
           className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground"
         >
-          Just talk — by voice or text. Twinova plans your day, tracks your tasks, predicts what you'll
-          miss, and reflects with you every evening.
+          Just talk — by voice or text. Twinova helps you plan your day, track tasks, spot productivity patterns, and reflect on your progress.
         </motion.p>
         <motion.div
           initial={{ opacity: 0, y: 10 }}
@@ -99,10 +98,10 @@ function Landing() {
         {[
           { icon: Mic, title: "Voice-first", desc: "Speak naturally — Twinova listens, thinks, and speaks back." },
           { icon: Brain, title: "Predictive AI", desc: "\"You usually get distracted after 7 PM.\" Real insights, not vibes." },
-          { icon: Calendar, title: "Smart scheduling", desc: "Ask to move a meeting. Done. AI reorders your priorities." },
+          { icon: Calendar, title: "Smart scheduling", desc: "Review your calendar, organise priorities and plan focused time." },
           { icon: LineChart, title: "Analytics", desc: "Productivity, focus time, and mood trends beautifully visualized." },
-          { icon: Sparkles, title: "Daily briefing", desc: "Every morning: your day, weather, priorities, and a boost." },
-          { icon: ArrowRight, title: "Reflection", desc: "Every evening: what you shipped, what to try tomorrow." },
+          { icon: Sparkles, title: "Daily briefing", desc: "Get a helpful summary of your schedule and priorities." },
+          { icon: ArrowRight, title: "Reflection", desc: "Review what you completed and decide what to focus on tomorrow." },
         ].map((f, i) => (
           <motion.div
             key={f.title}
